@@ -12,6 +12,29 @@ class BuyerAnalyzer {
     this.trackedTokens = new Map();
     this.listeners = [];
     this.pollInterval = null;
+    this.cleanupInterval = null;
+    this.TOKEN_EXPIRY_MS = 60 * 60 * 1000; // 1 hour
+  }
+
+  // REL-01: Cleanup old tokens to prevent memory leaks
+  startCleanupTimer() {
+    if (this.cleanupInterval) return;
+    this.cleanupInterval = setInterval(() => this.cleanupOldTokens(), 5 * 60 * 1000); // Every 5 mins
+  }
+
+  cleanupOldTokens() {
+    const now = Date.now();
+    let cleaned = 0;
+    for (const [addr, data] of this.trackedTokens) {
+      // Remove if threshold met or older than expiry time
+      if (data.thresholdMet || (data.startTime && now - data.startTime > this.TOKEN_EXPIRY_MS)) {
+        this.trackedTokens.delete(addr);
+        cleaned++;
+      }
+    }
+    if (cleaned > 0) {
+      console.log(`[CLEANUP] Removed ${cleaned} old tokens, ${this.trackedTokens.size} still tracked`);
+    }
   }
 
   onThresholdMet(callback) {
@@ -63,6 +86,7 @@ class BuyerAnalyzer {
       qualifiedBuyers: 0,
       thresholdMet: false,
       lastCheckedBlock: 0,
+      startTime: Date.now(), // For cleanup tracking
     };
 
     try {
@@ -76,6 +100,7 @@ class BuyerAnalyzer {
     // Start polling if not already
     if (!this.pollInterval) {
       this.pollInterval = setInterval(() => this.pollForSwaps(), 15000);
+      this.startCleanupTimer(); // REL-01: Start cleanup timer
     }
   }
 

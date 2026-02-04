@@ -23,6 +23,38 @@ if (!config.botToken || !config.channelId) {
 
 const pendingTokens = new Map();
 const alertedTokens = new Set();
+const TOKEN_EXPIRY_MS = 60 * 60 * 1000; // 1 hour
+
+// REL-01: Cleanup old entries to prevent memory leaks
+function cleanupMaps() {
+  const now = Date.now();
+  let pendingCleaned = 0;
+
+  for (const [addr, data] of pendingTokens) {
+    if (data.timestamp && now - data.timestamp > TOKEN_EXPIRY_MS) {
+      pendingTokens.delete(addr);
+      alertedTokens.delete(addr); // Also remove from alerted
+      pendingCleaned++;
+    }
+  }
+
+  // Cap alertedTokens size
+  if (alertedTokens.size > 1000) {
+    const toRemove = alertedTokens.size - 500;
+    const iterator = alertedTokens.values();
+    for (let i = 0; i < toRemove; i++) {
+      alertedTokens.delete(iterator.next().value);
+    }
+    console.log(`[CLEANUP] Trimmed alertedTokens to 500`);
+  }
+
+  if (pendingCleaned > 0) {
+    console.log(`[CLEANUP] Removed ${pendingCleaned} old pending tokens`);
+  }
+}
+
+// Run cleanup every 10 minutes
+setInterval(cleanupMaps, 10 * 60 * 1000);
 
 class TokenSniperBot {
   constructor() {
@@ -81,6 +113,7 @@ class TokenSniperBot {
           ...token,
           liquidityEth,
           pairAddress,
+          timestamp: Date.now(), // For cleanup tracking
         });
 
         // Start tracking buyers
@@ -139,17 +172,30 @@ class TokenSniperBot {
   }
 }
 
+// REL-03: Improved error handling with timestamps
+function logError(type, error) {
+  const timestamp = new Date().toISOString();
+  const message = error?.message || String(error);
+  const stack = error?.stack?.split('\n').slice(0, 3).join('\n') || '';
+  console.error(`[${timestamp}] [${type}] ${message}`);
+  if (stack && type === 'FATAL') {
+    console.error(stack);
+  }
+}
+
 process.on('SIGINT', () => {
-  console.log('\n[BOT] Shutting down...');
+  console.log(`\n[${new Date().toISOString()}] [BOT] Shutting down gracefully...`);
   process.exit(0);
 });
 
 process.on('uncaughtException', (error) => {
-  console.error('[FATAL]', error.message);
+  logError('FATAL', error);
+  // Don't exit - try to keep running
 });
 
 process.on('unhandledRejection', (error) => {
-  console.error('[REJECT]', error.message);
+  logError('REJECT', error);
+  // Don't exit - try to keep running
 });
 
 const bot = new TokenSniperBot();
