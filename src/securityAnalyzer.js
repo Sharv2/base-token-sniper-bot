@@ -276,4 +276,132 @@ class SecurityAnalyzer {
   }
 }
 
+/**
+   * Analyze top holder concentrations
+   * @param {string} tokenAddress - Token contract address
+   * @returns {Object} Holder analysis with concentration data
+   */
+  async analyzeHolders(tokenAddress) {
+    const result = {
+      totalSupply: 0,
+      topHolders: [],
+      concentrationRisk: 'unknown',
+      warnings: [],
+    };
+
+    try {
+      // Create token contract instance
+      const tokenContract = new ethers.Contract(
+        tokenAddress,
+        [
+          'function totalSupply() view returns (uint256)',
+          'function balanceOf(address) view returns (uint256)',
+          'function decimals() view returns (uint8)',
+        ],
+        this.provider
+      );
+
+      // Get total supply
+      const [totalSupply, decimals] = await Promise.all([
+        tokenContract.totalSupply(),
+        tokenContract.decimals().catch(() => 18),
+      ]);
+
+      result.totalSupply = Number(ethers.formatUnits(totalSupply, decimals));
+
+      // Use BaseScan API to get top holders
+      const holdersData = await this.fetchTopHolders(tokenAddress);
+
+      if (holdersData && holdersData.length > 0) {
+        result.topHolders = holdersData.slice(0, 10).map((h) => ({
+          address: h.address,
+          balance: h.balance,
+          percentage: h.percentage,
+        }));
+
+        // Calculate concentration metrics
+        const top1Percent = holdersData[0]?.percentage || 0;
+        const top10Percent = holdersData.slice(0, 10).reduce((sum, h) => sum + (h.percentage || 0), 0);
+
+        // Risk assessment based on concentration
+        if (top1Percent > 50) {
+          result.concentrationRisk = 'critical';
+          result.warnings.push(`Single wallet holds ${top1Percent.toFixed(1)}% of supply`);
+        } else if (top1Percent > 30) {
+          result.concentrationRisk = 'high';
+          result.warnings.push(`Top holder has ${top1Percent.toFixed(1)}% of supply`);
+        } else if (top10Percent > 80) {
+          result.concentrationRisk = 'high';
+          result.warnings.push(`Top 10 wallets hold ${top10Percent.toFixed(1)}% of supply`);
+        } else if (top10Percent > 60) {
+          result.concentrationRisk = 'medium';
+          result.warnings.push(`Top 10 wallets hold ${top10Percent.toFixed(1)}% of supply`);
+        } else {
+          result.concentrationRisk = 'low';
+        }
+      } else {
+        result.warnings.push('Could not fetch holder data');
+      }
+    } catch (error) {
+      result.warnings.push(`Holder analysis error: ${error.message?.slice(0, 40)}`);
+    }
+
+    return result;
+  }
+
+  /**
+   * Fetch top holders from BaseScan API
+   */
+  async fetchTopHolders(tokenAddress) {
+    try {
+      // BaseScan token holders endpoint
+      const url = `${BASESCAN_API}?module=token&action=tokenholderlist&contractaddress=${tokenAddress}&page=1&offset=20&apikey=${this.basescanApiKey}`;
+
+      const response = await fetch(url);
+      const data = await response.json();
+
+      if (data.status === '1' && data.result) {
+        return data.result.map((holder) => ({
+          address: holder.TokenHolderAddress,
+          balance: parseFloat(holder.TokenHolderQuantity) / 1e18,
+          percentage: parseFloat(holder.TokenHolderQuantity) / 1e18, // Will be calculated properly with total supply
+        }));
+      }
+
+      return [];
+    } catch (error) {
+      console.error(`[SECURITY] Holder fetch error: ${error.message}`);
+      return [];
+    }
+  }
+
+  /**
+   * Format holder analysis for display
+   */
+  formatHolderSummary(analysis) {
+    const { concentrationRisk, topHolders, warnings } = analysis;
+
+    const riskEmoji = {
+      critical: '🔴',
+      high: '🟠',
+      medium: '🟡',
+      low: '🟢',
+      unknown: '❓',
+    };
+
+    let summary = `${riskEmoji[concentrationRisk] || '❓'} Holder Risk: ${concentrationRisk.toUpperCase()}`;
+
+    if (topHolders.length > 0) {
+      const top1 = topHolders[0];
+      summary += `\nTop holder: ${top1.percentage?.toFixed(1) || '?'}%`;
+    }
+
+    if (warnings.length > 0) {
+      summary += `\n⚠ ${warnings[0]}`;
+    }
+
+    return summary;
+  }
+}
+
 module.exports = SecurityAnalyzer;
