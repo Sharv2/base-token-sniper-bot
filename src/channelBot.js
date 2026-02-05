@@ -20,10 +20,10 @@ class ChannelBot {
     return `${mins}m ${secs}s`;
   }
 
-  // Escape special markdown characters
+  // Escape ALL special markdown characters for MarkdownV2
   escapeMarkdown(text) {
-    if (!text) return '';
-    return text.replace(/([_*\[\]()~`>#+\-=|{}.!])/g, '\\$1');
+    if (!text) return 'Unknown';
+    return String(text).replace(/[_*\[\]()~`>#+\-=|{}.!?\\]/g, '\\$&');
   }
 
   buildMessage(tokenData) {
@@ -73,11 +73,11 @@ class ChannelBot {
         low: '🟢',
         unknown: '❓',
       };
-      riskLine = `\nRisk: ${riskEmoji[securityAnalysis.honeypotRisk] || '❓'} ${securityAnalysis.honeypotRisk.toUpperCase()}`;
+      riskLine = `\nRisk: ${riskEmoji[securityAnalysis.honeypotRisk] || '❓'} ${this.escapeMarkdown(securityAnalysis.honeypotRisk.toUpperCase())}`;
 
-      // Add top warnings
+      // Add top warnings (escaped)
       if (securityAnalysis.warnings && securityAnalysis.warnings.length > 0) {
-        const topWarnings = securityAnalysis.warnings.slice(0, 2);
+        const topWarnings = securityAnalysis.warnings.slice(0, 2).map(w => this.escapeMarkdown(w));
         riskLine += `\n⚠️ ${topWarnings.join(', ')}`;
       }
     }
@@ -90,9 +90,9 @@ class ChannelBot {
         high: '🟠',
         medium: '🟡',
       };
-      holderLine = `\nHolders: ${concEmoji[holderAnalysis.concentrationRisk] || '❓'} ${holderAnalysis.concentrationRisk.toUpperCase()}`;
+      holderLine = `\nHolders: ${concEmoji[holderAnalysis.concentrationRisk] || '❓'} ${this.escapeMarkdown(holderAnalysis.concentrationRisk.toUpperCase())}`;
       if (holderAnalysis.warnings && holderAnalysis.warnings.length > 0) {
-        holderLine += ` (${holderAnalysis.warnings[0]})`;
+        holderLine += ` \\(${this.escapeMarkdown(holderAnalysis.warnings[0])}\\)`;
       }
     }
 
@@ -132,35 +132,49 @@ class ChannelBot {
 
   async sendNewTokenAlert(tokenData) {
     try {
-      const message = this.buildMessage(tokenData);
+      // Use plain text to avoid markdown escaping issues
+      const message = this.buildPlainMessage(tokenData);
       await this.bot.sendMessage(this.channelId, message, {
-        parse_mode: 'MarkdownV2',
         disable_web_page_preview: true
       });
       console.log(`[ALERT] Sent: $${tokenData.symbol}`);
       return true;
     } catch (error) {
       console.error('[ALERT ERROR]', error.message?.slice(0, 60));
-      // Fallback to plain text if markdown fails
-      try {
-        const plainMessage = this.buildPlainMessage(tokenData);
-        await this.bot.sendMessage(this.channelId, plainMessage, {
-          disable_web_page_preview: true
-        });
-        return true;
-      } catch (e) {
-        return false;
-      }
+      return false;
     }
   }
 
   buildPlainMessage(tokenData) {
-    const { symbol, marketCap, liquidityEth, contractAddress } = tokenData;
-    return `🆕 New Token: $${symbol}
-MC: $${this.formatNumber(marketCap)}
-LP: ${liquidityEth.toFixed(2)} ETH
+    const { symbol, marketCap, liquidityEth, contractAddress, lpLockStatus, securityAnalysis } = tokenData;
+
+    let lpStatus = '🔓 Unlocked';
+    if (lpLockStatus?.isLocked) {
+      lpStatus = `🔒 Locked ${lpLockStatus.lockedPercent?.toFixed(0) || ''}%`;
+    }
+
+    let verifyStatus = '❓ Unknown';
+    if (securityAnalysis) {
+      verifyStatus = securityAnalysis.isVerified ? '✅ Verified' : '⚠️ Unverified';
+    }
+
+    let riskInfo = '';
+    if (securityAnalysis?.honeypotRisk && securityAnalysis.honeypotRisk !== 'none') {
+      const emoji = { high: '🔴', medium: '🟡', low: '🟢', unknown: '❓' };
+      riskInfo = `\nRisk: ${emoji[securityAnalysis.honeypotRisk] || '❓'} ${securityAnalysis.honeypotRisk.toUpperCase()}`;
+    }
+
+    return `🆕 NEW TOKEN DETECTED
+
+Ticker: $${symbol || 'Unknown'}
+Market Cap: $${this.formatNumber(marketCap)}
+LP: ${liquidityEth?.toFixed(2) || '0.00'} ETH
+LP Lock: ${lpStatus}
+Contract: ${verifyStatus}${riskInfo}
+
 ${contractAddress}
-https://basescan.org/token/${contractAddress}`;
+https://basescan.org/token/${contractAddress}
+https://dexscreener.com/base/${contractAddress}`;
   }
 
   async sendLpLockAlert(tokenData) {

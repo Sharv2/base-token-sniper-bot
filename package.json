@@ -1,0 +1,18 @@
+{
+  "name": "base-token-sniper-bot",
+  "version": "1.0.0",
+  "description": "Telegram channel bot that detects new token launches on Base blockchain",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "ethers": "^6.9.0",
+    "node-telegram-bot-api": "^0.64.0",
+    "dotenv": "^16.3.1"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

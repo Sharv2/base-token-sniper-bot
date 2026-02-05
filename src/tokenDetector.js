@@ -55,12 +55,24 @@ class TokenDetector {
   async getTokenInfo(tokenAddress) {
     try {
       const token = new ethers.Contract(tokenAddress, ERC20_ABI, this.provider);
-      const [name, symbol, decimals, totalSupply] = await Promise.all([
+
+      // Try to get symbol with retry
+      let symbol = '???';
+      for (let i = 0; i < 3; i++) {
+        try {
+          symbol = await token.symbol();
+          if (symbol && symbol !== '???') break;
+        } catch (e) {
+          if (i < 2) await this.delay(500); // Wait before retry
+        }
+      }
+
+      const [name, decimals, totalSupply] = await Promise.all([
         token.name().catch(() => 'Unknown'),
-        token.symbol().catch(() => '???'),
         token.decimals().catch(() => 18),
         token.totalSupply().catch(() => 0n),
       ]);
+
       return { name, symbol, decimals, totalSupply };
     } catch (error) {
       return { name: 'Unknown', symbol: '???', decimals: 18, totalSupply: 0n };

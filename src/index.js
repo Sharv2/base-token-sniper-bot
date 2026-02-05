@@ -93,6 +93,34 @@ class TokenSniperBot {
     console.log('[BOT] Running...\n');
   }
 
+  async sendImmediateAlert(tokenAddress, pairAddress, tokenData, liquidityEth) {
+    const tokenKey = tokenAddress.toLowerCase();
+    if (alertedTokens.has(tokenKey)) return;
+
+    console.log(`[ANALYZE] Running security checks for ${tokenData.symbol}...`);
+
+    const [lpLockStatus, securityAnalysis, holderAnalysis] = await Promise.all([
+      this.liquidityTracker.isLpLocked(pairAddress).catch(() => null),
+      this.securityAnalyzer.analyzeToken(tokenAddress).catch(() => null),
+      this.securityAnalyzer.analyzeHolders(tokenAddress).catch(() => null),
+    ]);
+
+    const marketCap = liquidityEth * 2 * this.buyerAnalyzer.ethPriceUsd;
+
+    await this.bot.sendNewTokenAlert({
+      symbol: tokenData.symbol,
+      marketCap,
+      liquidityEth,
+      lpLockStatus,
+      deployTimestamp: tokenData.deployTimestamp || Date.now(),
+      contractAddress: tokenAddress,
+      securityAnalysis,
+      holderAnalysis,
+    });
+
+    alertedTokens.add(tokenKey);
+  }
+
   setupEventHandlers() {
     this.detector.onNewToken(async (event) => {
       try {
@@ -116,8 +144,14 @@ class TokenSniperBot {
           timestamp: Date.now(), // For cleanup tracking
         });
 
-        // Start tracking buyers
-        await this.buyerAnalyzer.startTracking(token.address, pairAddress);
+        // If MIN_UNIQUE_BUYERS is 0, alert immediately without waiting for buyers
+        if (config.minUniqueBuyers === 0) {
+          console.log(`[ALERT] Immediate alert (0 buyer threshold) for ${token.symbol}`);
+          await this.sendImmediateAlert(token.address, pairAddress, token, liquidityEth);
+        } else {
+          // Start tracking buyers
+          await this.buyerAnalyzer.startTracking(token.address, pairAddress);
+        }
 
       } catch (error) {
         console.error(`[ERROR] ${error.message?.slice(0, 40)}`);

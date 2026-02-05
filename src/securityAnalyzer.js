@@ -274,9 +274,8 @@ class SecurityAnalyzer {
 
     return summary;
   }
-}
 
-/**
+  /**
    * Analyze top holder concentrations
    * @param {string} tokenAddress - Token contract address
    * @returns {Object} Holder analysis with concentration data
